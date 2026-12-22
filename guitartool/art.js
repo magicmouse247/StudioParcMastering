@@ -1,6 +1,7 @@
 // Small original line illustrations. Instrument artwork and hit areas share geometry.
 export const svg=(body,view='0 0 24 24',attr='')=>`<svg aria-hidden="true" viewBox="${view}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" ${attr}>${body}</svg>`
 const icons={
+ listen:'<path d="M3 9h4l5-4v14l-5-4H3zM16 8c2 2 2 6 0 8M19 5c4 4 4 10 0 14"/>',
  pause:'<path d="M6 4h4v16H6zM14 4h4v16h-4z" stroke-width="1" fill="currentColor"/>',
  right:'<path d="m9 5 7 7-7 7"/>',
  adjust:'<path d="M2 7h5m5 0h10M2 17h10m5 0h5"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',

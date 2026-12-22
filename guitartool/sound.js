@@ -1,47 +1,85 @@
-import {Pulse} from './pulse.js'
+import {Ensemble,pickup} from './pulse.js'
+export {pickup}
 import {hz,clamp} from './music.js'
 
 export const protect=x=>.92*Math.tanh(x/.92)
-export function pickup(electric){
-  return electric?[0,1,.34,.16,.18,.085,.06,.025,.03]:[0,1,.57,.37,.11,.18,.092,.065,.04,.026,.035,.016,.01]
-}
-// Pure tables are safe to prepare without opening an audio device.
 const safetyCurve=Float32Array.from({length:8193},(_,i)=>protect((i/4096-1)*4))
-const snap=(param,t)=>{if(param.cancelAndHoldAtTime)param.cancelAndHoldAtTime(t);else{const v=param.value;param.cancelScheduledValues(t);param.setValueAtTime(v,t)}}
+const snap=(param,t)=>{
+  const v=param.value;param.cancelScheduledValues(t);param.setValueAtTime(v,t)
+}
+// Preserve pending attacks when replacing a delayed manual sweep. Rebuild
+// the truncated segment and explicitly anchor a sustained level. Some
+// engines leave the previous attack as the last automation event after
+// cancelAndHoldAtTime, causing a release to reach backwards in time.
+function envelope(v,points){
+  const p=v.env.gain
+  v.points=points;p.value=0;p.setValueAtTime(points[0][1],v.at)
+  for(const [dt,value,exp] of points.slice(1)){
+    if(exp)p.exponentialRampToValueAtTime(value,v.at+dt)
+    else p.linearRampToValueAtTime(value,v.at+dt)
+  }
+}
 const fade=(v,t)=>{
   const p=v.env.gain
-  snap(p,t);p.linearRampToValueAtTime(0,t+.009)
-  for(const o of v.sources)o.stop(t+.011)
-}
-const copyMeter=p=>({bpm:p.bpm,div:p.div,beats:p.beats,voice:p.voice,accents:p.accents.slice()})
-// Fallback renders small absolute-time chunks of exactly the same PCM clock.
-class QueueClock{
-  constructor(ctx,bus,onBeat,onLoss){
-    this.ctx=ctx;this.bus=bus;this.onBeat=onBeat;this.onLoss=onLoss;this.sources=new Set()
-    this.pulse=new Pulse(ctx.sampleRate,(frame,beat,part)=>{if(!part)this.onBeat({time:this.origin+frame/ctx.sampleRate,beat,run:this.run})})
+  if(t<=v.at){
+    p.cancelScheduledValues(v.at);p.setValueAtTime(0,t)
+    for(const o of v.sources)o.stop(t)
+    return
   }
-  postMessage({op,p,run}){
-    const c=this.ctx
-    if(op==='set')this.pulse.set(p)
-    if(op==='start'){
-      this.run=run;this.frame=0;this.pulse.start(p);this.origin=c.currentTime+.014
+  const dt=t-v.at,pts=v.points
+  p.cancelScheduledValues(t)
+  let [start,from]=pts[0]
+  for(const [end,to,exp] of pts.slice(1)){
+    if(v.at+end>=t){
+      const r=clamp((dt-start)/(end-start),0,1)
+      if(exp)p.exponentialRampToValueAtTime(from*(to/from)**r,t)
+      else p.linearRampToValueAtTime(from+(to-from)*r,t)
+      break
+    }
+    start=end;from=to
+  }
+  if(dt>pts.at(-1)[0])p.setValueAtTime(pts.at(-1)[1],t)
+  p.linearRampToValueAtTime(0,t+.008)
+  for(const o of v.sources)o.stop(t+.010)
+}
+const copyMeter=p=>({bpm:p.bpm,div:p.div,beats:p.beats,voice:p.voice,accents:p.accents.slice(),swing:p.swing,output:p.output})
+// Render the same ensemble in absolute-time chunks on older engines.
+class QueueClock{
+  constructor(ctx,buses,onBeat,onLoss){
+    this.ctx=ctx;this.buses=buses;this.onLoss=onLoss;this.sources=[new Set(),new Set()]
+    this.engine=new Ensemble(ctx.sampleRate,x=>onBeat({...x,time:this.origin+x.time}))
+  }
+  postMessage(msg){
+    const c=this.ctx,e=this.engine
+    e.postMessage(msg)
+    if(msg.op==='stop'||msg.op==='musicStop'){
+      const bus=+(msg.op==='musicStop'),set=this.sources[bus]
+      for(const s of set)s.stop(c.currentTime+.006)
+      set.clear()
+      if(bus)for(const v of e.hands.pool)v.active=false
+      else{e.click.active.length=0;e.click.fade=0}
+      if(!e.busy){clearInterval(this.timer);this.timer=null}
+    }
+    if(!this.timer&&e.busy){
+      this.frame=0;this.origin=c.currentTime+.014
       const tick=()=>{
         const rate=c.sampleRate
+        if(!e.busy){clearInterval(this.timer);this.timer=null;return}
         if(this.origin+this.frame/rate<c.currentTime){this.onLoss();return}
-        while(this.origin+this.frame/rate<c.currentTime+.075){
-          const len=Math.round(.02*rate),buf=c.createBuffer(1,len,rate)
-          this.pulse.render(buf.getChannelData(0),this.frame)
-          const src=c.createBufferSource()
-          src.buffer=buf;src.connect(this.bus);this.sources.add(src);src.onended=()=>this.sources.delete(src)
-          src.start(this.origin+this.frame/rate);this.frame+=len
+        while(e.busy&&this.origin+this.frame/rate<c.currentTime+.075){
+          const len=Math.round(.02*rate),buffers=[e.click.running,e.music.running||e.hands.pool.some(v=>v.active)]
+          for(const [i,active] of buffers.entries())if(active){
+            const buf=c.createBuffer(1,len,rate),set=this.sources[i]
+            const clock=i?e.music:e.click
+            clock.render(buf.getChannelData(0),this.frame)
+            const src=c.createBufferSource()
+            src.buffer=buf;src.connect(this.buses[i]);set.add(src);src.onended=()=>set.delete(src)
+            src.start(this.origin+this.frame/rate)
+          }
+          this.frame+=len
         }
       }
       this.timer=setInterval(tick,20);tick()
-    }
-    if(op==='stop'){
-      clearInterval(this.timer);this.pulse.stop()
-      for(const s of this.sources)s.stop(c.currentTime+.006)
-      this.sources.clear()
     }
   }
 }
@@ -49,16 +87,17 @@ export class Sound {
   constructor(p,onChange,warn){
     this.p=p;this.onChange=onChange;this.warn=warn;this.voices=[];this.events=[];this.run=0
     this.running=false;this.starting=false;this.paused=false;this.reference=null
+    this.token=0;this.playing=false;this.pulses=0;this.lastFlash=-Infinity
     this.wakeId=0;this.wakeStatus='';this.beat=-1
     document.addEventListener('visibilitychange',()=>{
       this.referenceOff()
-      if(document.hidden)this.release()
+      if(document.hidden){this.stopMusic();this.release()}
       else if(this.running){
         if(this.ctx.state==='running')this.acquire()
         else this.stop(true)
       }
     })
-    window.addEventListener('pagehide',()=>{this.referenceOff();if(this.running||this.starting)this.stop(true)})
+    window.addEventListener('pagehide',()=>{this.referenceOff();this.stopMusic();if(this.running||this.starting)this.stop(true)})
   }
   init(c){
     this.ctx=c
@@ -67,13 +106,14 @@ export class Sound {
     limiter.curve=safetyCurve
     limiter.connect(c.destination)
     this.master=bus(limiter);this.click=bus(this.master);this.notes=bus(this.master);this.ref=bus(this.master)
-    this.gate=bus(this.click);this.levels(true)
+    this.monitor=bus(this.click);this.monitor.gain.value=this.p.output===1?0:1
+    this.gate=bus(this.monitor);this.stringsGate=bus(this.notes);this.levels(true)
     this.waves=[];this.envelopes=new Map()
     c.onstatechange=()=>{
       if(this.ctx!==c)return
       if(c.state!=='running'){
         this.referenceOff()
-        if(this.running)this.stop(true)
+        this.stopMusic();if(this.running)this.stop(true)
       }else if(this.reference){clearTimeout(this.waiting);this.onChange()}
     }
   }
@@ -83,7 +123,7 @@ export class Sound {
   }
   unlock(){
     try{
-      if(!this.ctx||this.ctx.state==='closed'){this.referenceOff();this.voices=[];this.resume=null;this.loading=null;this.port=null;this.init(new AudioContext({latencyHint:'interactive'}))}
+      if(!this.ctx||this.ctx.state==='closed'){this.referenceOff();this.stopMusic();this.voices=[];this.resume=null;this.loading=null;this.port=null;this.init(new AudioContext({latencyHint:'interactive'}))}
       if(this.ctx.state!=='running'){
         this.resume=this.ctx.resume().catch(()=>this.warn('Audio paused. Tap again to resume.'))
       }
@@ -99,15 +139,85 @@ export class Sound {
     }
   }
   async setup(c){
-    const onBeat=x=>{if(x.run===this.run)this.events.push(x)}
+    const onBeat=x=>{
+      if(c!==this.ctx)return
+      if(x.kind){
+        if(x.kind==='done'&&x.token===this.token){
+          const finish=()=>{
+            if(x.token!==this.token)return
+            if(c.currentTime-(c.outputLatency||0)<x.time-.005){requestAnimationFrame(finish);return}
+            this.playing=false;this.token++
+            if(!this.running&&!this.starting)this.release()
+            this.onChange()
+          }
+          finish()
+        }
+      }else if(x.run===this.run&&this.running){
+        if(this.events.length>=12)this.events.shift()
+        this.events.push(x)
+      }
+    }
+    const loss=()=>{
+      if(this.ctx!==c)return
+      this.stopMusic()
+      if(this.running||this.starting)this.stop(true)
+      this.warn('Clock interrupted. Tap play to resume.')
+    }
+    const backup=()=>new QueueClock(c,[this.gate,this.stringsGate],onBeat,loss)
     try{
       await c.audioWorklet.addModule(new URL('./pulse.js',import.meta.url).href)
-      const node=this.node=new AudioWorkletNode(c,'guitar-pulse',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[1]})
-      node.connect(this.gate);node.port.onmessage=e=>onBeat(e.data)
-      node.onprocessorerror=()=>{this.stop(true);this.port=new QueueClock(c,this.gate,onBeat,()=>this.stop(true));this.warn('Clock interrupted. Tap play to use the backup clock.')}
+      if(this.ctx!==c)return
+      const node=this.node=new AudioWorkletNode(c,'guitar-pulse',{numberOfInputs:0,numberOfOutputs:2,outputChannelCount:[1,1]})
+      node.connect(this.gate,0);node.connect(this.stringsGate,1);node.port.onmessage=e=>onBeat(e.data)
+      node.onprocessorerror=()=>{
+        if(c!==this.ctx)return
+        node.disconnect();loss();this.port=backup()
+      }
       this.port=node.port
     }catch{
-      this.port=new QueueClock(c,this.gate,onBeat,()=>this.stop(true))
+      if(this.ctx===c)this.port=backup()
+    }
+  }
+  message(op){
+    this.port.postMessage({op,token:this.token,meter:copyMeter(this.p),p:this.pattern})
+  }
+  configure(pattern){
+    this.pattern=pattern
+    if(this.playing&&!this.pending)this.message('musicSet')
+  }
+  async playMusic(pattern){
+    if(this.playing)return
+    const c=this.unlock();if(!c)return
+    const token=++this.token
+    this.playing=this.pending=true;this.pattern=pattern
+    this.acquire();this.onChange()
+    try{
+      this.loading??=this.setup(c)
+      await Promise.race([Promise.all([this.resume,this.loading]),new Promise((_,reject)=>setTimeout(reject,3500))])
+      if(token!==this.token)return
+      if(c.state!=='running'||document.hidden)throw Error()
+      this.pending=false
+      const g=this.stringsGate.gain
+      snap(g,c.currentTime);g.linearRampToValueAtTime(1,c.currentTime+.003)
+      this.message('musicStart')
+    }catch{
+      if(this.token===token){this.stopMusic();this.warn('Playback paused. Tap play to retry.')}
+    }
+  }
+  stopMusic(){
+    if(!this.playing&&!this.port)return
+    const changed=this.playing
+    this.token++;this.playing=this.pending=false
+    if(this.port){
+      this.port.postMessage({op:'musicStop'})
+      if(this.port instanceof QueueClock||this.ctx.state!=='running'){
+        const g=this.stringsGate.gain,t=this.ctx.currentTime
+        snap(g,t);g.linearRampToValueAtTime(0,t+.005)
+      }
+    }
+    if(changed){
+      if(!this.running&&!this.starting)this.release()
+      this.onChange()
     }
   }
   async start(){
@@ -121,15 +231,21 @@ export class Sound {
       await Promise.race([Promise.all([this.resume,this.loading]),new Promise((_,reject)=>setTimeout(reject,3500))])
       if(run!==this.run)return
       if(c.state!=='running')throw Error()
-      this.starting=false;this.running=true;this.events.length=0
+      this.starting=false;this.running=true;this.events.length=0;this.lastFlash=-Infinity
       this.gate.gain.cancelScheduledValues(c.currentTime);this.gate.gain.setValueAtTime(1,c.currentTime)
       this.port.postMessage({op:'start',run,p:copyMeter(this.p)})
       const draw=()=>{
         if(this.run!==run)return
-        let beat=this.beat
+        let beat=this.beat,stamp
         const now=c.currentTime-(c.outputLatency||0)
-        while(this.events.length&&this.events[0].time<=now+.006)beat=this.events.shift().beat
-        if(beat!==this.beat){this.beat=beat;this.onChange()}
+        while(this.events.length&&this.events[0].time<=now+.006){
+          const event=this.events.shift();beat=event.beat;stamp=event.time
+        }
+        // Whole beats only. Skip late frames and thin the visual pulse
+        // above 120 BPM, independent of the audio subdivision.
+        const flash=this.p.output>0&&stamp!=null&&stamp-this.lastFlash>=.5-1/c.sampleRate&&now-stamp<.12
+        if(flash){this.pulses++;this.lastFlash=stamp}
+        if(beat!==this.beat||flash){this.beat=beat;this.onChange()}
         requestAnimationFrame(draw)
       }
       this.onChange();draw()
@@ -137,7 +253,14 @@ export class Sound {
       if(this.run===run){this.stop(true);this.warn('Audio paused. Check your output and tap play.')}
     }
   }
-  edit(){if(this.running)this.port.postMessage({op:'set',p:copyMeter(this.p)})}
+  edit(){
+    if(this.monitor&&this.output!==this.p.output){
+      this.output=this.p.output
+      const g=this.monitor.gain,t=this.ctx.currentTime
+      snap(g,t);g.linearRampToValueAtTime(this.output===1?0:1,t+.005)
+    }
+    if(this.running||this.playing&&!this.pending)this.port.postMessage({op:'set',p:copyMeter(this.p)})
+  }
   stop(paused=false){
     this.run++;this.starting=this.running=false;this.paused=paused;this.beat=-1;this.events.length=0
     if(this.port){
@@ -145,7 +268,8 @@ export class Sound {
       const t=this.ctx.currentTime
       snap(this.gate.gain,t);this.gate.gain.linearRampToValueAtTime(0,t+.005)
     }
-    this.release();this.onChange()
+    if(!this.playing)this.release()
+    this.onChange()
   }
   release(){
     this.wakeId++
@@ -154,7 +278,7 @@ export class Sound {
     if(s&&!s.released)s.release().catch(()=>{})
   }
   async acquire(retry=true){
-    if(document.hidden||this.sentinel||!(this.running||this.starting))return
+    if(document.hidden||this.sentinel||!(this.running||this.starting||this.playing))return
     const id=++this.wakeId
     try{
       const s=await navigator.wakeLock.request('screen')
@@ -184,12 +308,9 @@ export class Sound {
       lp.frequency.setValueAtTime(Math.min(c.sampleRate*.47,Math.max(2*freq,e?3700:8200)),at)
       lp.frequency.exponentialRampToValueAtTime(Math.min(c.sampleRate*.45,Math.max(1.6*freq,e?1000:1400)),at+.23)
       const peak=(e?.182:.21)/Math.sqrt(ns.length)
-      env.gain.setValueAtTime(0,at);env.gain.linearRampToValueAtTime(peak,at+.0018)
-      env.gain.exponentialRampToValueAtTime(peak*.61,at+.09)
-      env.gain.exponentialRampToValueAtTime(peak*.045,at+duration*.68)
-      env.gain.exponentialRampToValueAtTime(.00004,at+duration)
       osc.connect(lp);lp.connect(env);env.connect(this.notes)
       const v={sources:[osc],env,lane,at}
+      envelope(v,[[0,0],[.0026,peak],[.09,peak*.61,true],[duration*.68,peak*.045,true],[duration,.00004,true]])
       this.voices.push(v)
       osc.onended=()=>{const i=this.voices.indexOf(v);if(i>=0)this.voices.splice(i,1);env.disconnect()}
       osc.start(at);osc.stop(at+duration+.01)
@@ -202,7 +323,7 @@ export class Sound {
     if(this.envelopes.has(key))return this.envelopes.get(key)
     const c=this.ctx,r=c.sampleRate,buffer=c.createBuffer(1,5*r,r),a=buffer.getChannelData(0)
     const level=electric?.74:.69,tail=high?.024:.041
-    const points=[[0,0],[.002,1],[.12,level],[4.3,tail],[4.88,.00004],[4.94,0]]
+    const points=[[0,0],[.0026,1],[.12,level],[4.3,tail],[4.88,.00004],[4.94,0]]
     for(let j=1;j<points.length;j++){
       const [start,v]=points[j-1],[end,w]=points[j]
       const l=Math.round(start*r),h=Math.round(end*r)
@@ -267,9 +388,9 @@ export class Sound {
       }
     }
     const t=c.currentTime
-    if(p.pluck)env.gain.value=(p.electric?.205:.235)/Math.sqrt(ns.length)
-    else{env.gain.setValueAtTime(0,t);env.gain.linearRampToValueAtTime(.18/ns.length,t+.003)}
     this.reference={lane,ns:[...ns],env,sources,pairs,mix,at:t,pluck:p.pluck}
+    // The repeating pluck has its own attack inside the control buffer.
+    envelope(this.reference,p.pluck?[[0,(p.electric?.205:.235)/Math.sqrt(ns.length)]]:[[0,0],[.005,.18/ns.length]])
     for(const s of sources)s.start(t)
     if(c.state!=='running'&&!c.startRendering){
       this.waiting=setTimeout(()=>{
@@ -289,7 +410,7 @@ export class Sound {
     }
     if(v.pluck)return
     const t=c.currentTime
-    if(change==='wave')v.mix.forEach((g,i)=>g.setTargetAtTime(+(i===+this.p.triangle),t,.003))
+    if(change==='wave')v.mix.forEach((g,i)=>g.setTargetAtTime(+(i===+this.p.triangle),t,.0025))
     if(change==='pitch')for(const pair of v.pairs)pair.forEach((o,i)=>o.frequency.setTargetAtTime(hz(v.ns[i],this.p.a),t,.004))
     this.onChange()
   }

@@ -3,10 +3,10 @@ import {tunings,presets,registry,qualities,extensions,modes,tonics,pc,hz,course,
 import {recognize,noteList,qualification,tiers} from './recognition.js'
 import {instant,search,keyFor} from './voicing.js'
 import {Sound} from './sound.js'
-import {voices} from './pulse.js'
+import {voices,picks,brushes,strokes,score} from './pulse.js'
 import {Taps,Dial,Sweep} from './gestures.js'
 import {Wheel} from './wheel.js'
-import {icon,face,rhythm,grain,head,strings,bridge} from './art.js'
+import {icon,svg,face,rhythm,grain,head,strings,bridge} from './art.js'
 import {install} from './offline.js'
 
 const $=(q,el=document)=>el.querySelector(q), all=(q,el=document)=>[...el.querySelectorAll(q)]
@@ -20,6 +20,7 @@ function notify(s,time=4400){
   clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el.hidden=true,time)
 }
 const defaults={capo:0,tab:0,dict:false,tuning:'g6_standard',tonic:'',mode:'ionian',number:false,electric:false,a:440,pluck:false,triangle:false,
+  optimize:false,output:0,swing:0,link:true,speed:120,split:2,strum:false,pick:0,brush:1,loop:true,
   bpm:120,beats:4,den:4,div:1,voice:0,accents:Array.from({length:16},(_,i)=>!i),
   volume:85,click:83,strings:86,tone:80,customs:[],forward:{r:0,id:'major',b:0}}
 const p={...defaults}
@@ -27,9 +28,10 @@ function read(){
   try{
     const s=JSON.parse(localStorage.getItem(storage)||'{}')
     for(const k of Object.keys(p))if(typeof s[k]==='boolean'&&typeof p[k]==='boolean')p[k]=s[k]
-    for(const [k,a,b] of [['capo',0,12],['tab',0,2],['a',415,466],['beats',1,16],['div',1,4],['voice',0,4],...['click','volume','strings','tone'].map(k=>[k,0,100])])
+    for(const [k,a,b] of [['capo',0,12],['tab',0,2],['a',415,466],['beats',1,16],['div',1,4],['voice',0,4],['output',0,2],['swing',0,150],['split',1,4],['pick',0,3],['brush',0,2],...['click','volume','strings','tone'].map(k=>[k,0,100])])
       if(Number.isInteger(s[k])&&s[k]>=a&&s[k]<=b)p[k]=s[k]
     if(typeof s.bpm==='number'&&s.bpm>=20&&s.bpm<=300)p.bpm=Math.round(s.bpm*10)/10
+    if(typeof s.speed==='number'&&s.speed>=20&&s.speed<=300)p.speed=Math.round(s.speed*10)/10
     if([2,4,8,16].includes(s.den))p.den=s.den
     if(Array.isArray(s.accents)&&s.accents.length===16)p.accents=s.accents.map(Boolean)
     if(tonics.includes(s.tonic))p.tonic=s.tonic
@@ -82,7 +84,7 @@ function bindLevels(el){
   })
   const a=$('#concert,#setupA',el)
   if(a)a.onchange=()=>{
-    p.a=+a.value;sound.refreshReference('pitch');save();refreshTitle();pegIndicators()
+    p.a=+a.value;sound.refreshReference('pitch');syncMusic();save();refreshTitle();pegIndicators()
   }
 }
 function back(){
@@ -159,11 +161,17 @@ function settings(){
   if(dialog.open)closeView()
   modal('Settings',`<h3>Levels</h3>${level('volume','Master')}${level('click','Click')}${level('strings','Pluck')}${level('tone','Reference')}
     <div class="line">Concert A ${concert('setupA')}</div>${stopPitch()}
-    <div class="info"><div class="version"><b>Guitar Tool · 1.1.0</b><span id="cacheState"></span></div><p id="clockStatus"></p>
-    <p>${storageOK?'Tunings and settings live on this device. Clearing site data can erase them.':'Storage unavailable. Changes are temporary.'}</p></div>
-    <div class="info"><h3>Add to Home Screen</h3><p>In Safari, tap Share → Add to Home Screen. Check More or Edit Actions if needed. Turn on Open as Web App if offered, then tap Add.</p>
-    <p>Open the icon online once. Look for Ready offline here.</p></div>
+    <div class="info"><div class="version"><b>Guitar Tool · 1.2.0</b><span id="cacheState"></span></div><p id="clockStatus"></p>
+    <p>${storageOK?'Clearing site data erases local settings and tunings.':'Storage unavailable. Changes are temporary.'}</p></div>
+    <div class="info"><h3>Add to Home Screen</h3><p>In Safari, tap Share → Add to Home Screen. Enable Open as Web App if offered, then tap Add.</p>
+    <p>Open online once and check for Ready offline.</p>
+    <button id="optimize" role="switch" aria-checked="${p.optimize}" aria-describedby="layoutHint">Optimize Home Screen layout<i></i></button>
+    <p id="layoutHint">Use if the installed app’s tabs sit too high.</p></div>
     <button id="aboutLock" class="moreLine">Keeping the screen on ${icon('right')}</button>`,'global')
+  $('#optimize').onclick=e=>{
+    p.optimize=!p.optimize;e.currentTarget.setAttribute('aria-checked',p.optimize)
+    save();display()
+  }
   $('#aboutLock').onclick=()=>wakeHelp(true)
   bindLevels(dialog);hookStop();indicators()
 }
@@ -172,6 +180,7 @@ function wakeHelp(nested=false){
 }
 $('#settings').onclick=settings
 function indicators(){
+  patternBar();pulseBackground()
   const run=sound.running||sound.starting
   const btn=$('#play')
   if(btn){
@@ -184,19 +193,23 @@ function indicators(){
     if(indicator)indicator.textContent=sound.beat<0?'':String(sound.beat+1)
   }
   const status=$('#status'),wake=run&&['unavailable','released'].includes(sound.wakeStatus)
-  const mode=sound.paused&&!dialog.open?'paused':run&&(p.tab!==0||dialog.open)?'stop':wake?'wake':!run&&update&&!dialog.open&&!sound.reference?'update':''
+  const mode=sound.paused&&!dialog.open?'paused':run&&(p.tab!==0||dialog.open)?'stop':wake?'wake':!run&&!sound.playing&&update&&!dialog.open&&!sound.reference?'update':''
   if(status.dataset.mode!==mode){
     status.dataset.mode=mode
     status.innerHTML=mode?textButton('statusBtn',({wake:'Auto-Lock help',paused:'Paused · Resume',stop:'Ⅱ  Pause',update:'Update ready'})[mode]):''
+    if(mode==='stop'){
+      $('#statusBtn').innerHTML=icon('Metronome')+icon('pause')
+      $('#statusBtn').setAttribute('aria-label','Pause metronome')
+    }
     if(mode)$('#statusBtn').onclick=()=>{
       if(mode==='wake')wakeHelp()
       if(mode==='paused')sound.start()
       if(mode==='stop')sound.stop()
-      if(mode==='update'&&!sound.running&&!sound.starting&&!dialog.open&&!sound.reference){save();update()}
+      if(mode==='update'&&!sound.running&&!sound.starting&&!sound.playing&&!dialog.open&&!sound.reference){save();update()}
     }
   }
   if($('#cacheState'))$('#cacheState').textContent=offStatus
-  if($('#clockStatus'))$('#clockStatus').textContent=run?(sound.wakeStatus==='held'?'Screen wake lock active.':'Screen wake lock unconfirmed.'):''
+  if($('#clockStatus'))$('#clockStatus').textContent=run||sound.playing?(sound.wakeStatus==='held'?'Screen wake lock active.':'Screen wake lock unconfirmed.'):''
   if($('#stopPitch'))$('#stopPitch').hidden=!sound.reference
   if(p.tab===2)pegIndicators()
 }
@@ -277,7 +290,7 @@ const timbre=()=>radio('timbre',[[0,icon('acoustic')+'Acoustic'],[1,icon('electr
 const bindGroup=(id,action)=>all('#'+id+' [data-value]').forEach(b=>b.onclick=()=>action(+b.dataset.value))
 function setElectric(v){
   if(!!v===p.electric)return
-  p.electric=!!v;sound.refreshReference('timbre');save()
+  p.electric=!!v;sound.refreshReference('timbre');syncMusic();save()
   all('#timbre [data-value]').forEach(el=>active(el,+el.dataset.value===v))
   if($('#toneSwitch'))$('#toneSwitch').innerHTML=toneSwitch()
   if($('#head'))drawHead()
@@ -305,23 +318,131 @@ all('nav button').forEach((b,i)=>b.onclick=()=>{
     closeView()
   }
   if(i===p.tab)return
+  if(i===2)sound.stopMusic()
   rememberScroll();sound.referenceOff();p.tab=i;save();render(false)
 })
 document.addEventListener('visibilitychange',()=>{
   if(document.hidden){for(const f of cancels)f();save()}
 })
+// Automatic picking always reads the same projected courses as the pad.
+// Replacing a grip never restarts the clock or advances its cursor.
+function pattern(){
+  const {link,speed,split,strum,pick,brush,loop,a,electric}=p
+  return {link,speed,split,strum,pick,brush,loop,a,electric,lanes:project(sounding(),currentFrets()).lanes}
+}
+function syncMusic(){if(sound.playing)sound.configure(pattern())}
+$('#autoPlay').onclick=()=>{
+  if(sound.playing){sound.stopMusic();return}
+  const part=pattern()
+  if(!part.lanes.some(ns=>ns.length)){
+    if(!p.loop){notify('Select a note first.');return}
+    notify('Loop running. Tap a fret or open string to begin.',2200)
+  }
+  sound.playMusic(part)
+}
+$('#playback').onclick=playback
+function patternBar(){
+  const bar=$('#patternBar'),visible=(p.tab===1||sound.playing)&&(!dialog.open||dialog.dataset.kind==='playback')
+  bar.hidden=!visible
+  if(!visible)return
+  const b=$('#autoPlay'),name=p.strum?'Strum':'Arp'
+  if(b.dataset.playing!==String(sound.playing)){
+    b.dataset.playing=sound.playing
+    $('span',b).innerHTML=icon(sound.playing?'pause':'play')
+  }
+  b.setAttribute('aria-label',(sound.playing?'Pause ':'Play ')+(p.strum?'strum':'arpeggio'))
+  const open=$('#playback')
+  if(open.dataset.name!==name){
+    open.dataset.name=name;open.innerHTML=name+icon('down')
+  }
+  open.disabled=dialog.open
+}
+function illustration(i){
+  // Eight positions share one left-to-right time scale.
+  let marks=''
+  if(p.strum){
+    for(const [j,d] of [...strokes[i]].entries()){
+      const x=6+j*15
+      marks+=d==='-'?`<path d="M${x-1} 12h2"/>`:
+        `<path transform="translate(${x} 12) scale(1 ${d==='D'?1:-1})" d="M0 -7V7m-4 -4 4 4 4 -4"/>`
+    }
+  }else{
+    const rows=score({lanes:[[40],[45],[50],[55],[59],[64]],pick:i})
+    rows.forEach((lanes,j)=>{
+      const x=6+j*15
+      for(const lane of lanes)marks+=`<circle cx="${x}" cy="${20-3.2*lane}" r="2.55" fill="currentColor" stroke="none"/>`
+    })
+  }
+  return svg(marks,'0 0 117 24')
+}
+function playback(){
+  modal('Playback settings',`
+    ${radio('method',[[0,'Arpeggio'],[1,'Strum']],+p.strum)}
+    <section><h3>Pattern</h3><div id="patterns"></div></section>
+    <section><h3>Duration</h3>${radio('duration',[[0,'Single pass'],[1,'Loop']],+p.loop)}</section>
+    <section><h3>Steps per beat</h3>${radio('split',[[1,'1'],[2,'2'],[3,'3'],[4,'4']],p.split)}</section>
+    <section><div class="speedLine"><label for="speed">Tempo</label><output for="speed" id="rate"></output>
+      <button id="link" class="pill"></button></div>
+      <input type="range" min="20" max="300" step="1" id="speed">
+      <p id="timing" class="smallNote"></p></section>`,'playback')
+  function paint(){
+    for(const [id,value] of [['method',+p.strum],['duration',+p.loop],['split',p.split],['patterns',p.strum?p.brush:p.pick]]){
+      for(const b of all('#'+id+' button'))active(b,+b.dataset.value===value)
+    }
+    const bpm=p.link?p.bpm:p.speed
+    $('#speed').value=bpm;$('#rate').value=(Number.isInteger(bpm)?bpm:fmt(bpm))+' BPM'
+    $('#speed').setAttribute('aria-valuetext',$('#rate').value)
+    $('#link').innerHTML=icon('Metronome')+(p.link?'Linked':'Link tempo')
+    active($('#link'),p.link)
+    $('#link').setAttribute('aria-label',p.link?'Unlink from metronome':'Link to metronome')
+    $('#timing').textContent=p.link?'Move the slider to unlink the tempo.':'Link tempo to follow the metronome.'
+    indicators()
+  }
+  function update(){paint();syncMusic();deferSave()}
+  function rows(){
+    $('#patterns').innerHTML=(p.strum?brushes:picks).map((label,i)=>`<button data-value="${i}"><i></i>${label}${illustration(i)}</button>`).join('')
+    bindGroup('patterns',i=>{p[p.strum?'brush':'pick']=i;update()})
+  }
+  bindGroup('method',v=>{p.strum=!!v;rows();update()})
+  bindGroup('duration',v=>{p.loop=!!v;update()})
+  bindGroup('split',v=>{p.split=v;update()})
+  $('#speed').oninput=e=>{p.speed=+e.target.value;p.link=false;update()}
+  $('#link').onclick=()=>{if(p.link)p.speed=p.bpm;p.link=!p.link;update()}
+  rows();paint()
+}
+const reduce=matchMedia('(prefers-reduced-motion: reduce)')
+let animation,pulses=0
+function pulseBackground(){
+  if(!p.output||!sound.running||reduce.matches){
+    animation?.cancel();pulses=sound.pulses;return
+  }
+  if(pulses===sound.pulses)return
+  pulses=sound.pulses
+  animation?.cancel()
+  animation=$('#app').animate?.([{backgroundColor:'#d4e3e5'},{backgroundColor:'#eee3da'}],{duration:300,easing:'ease-out'})
+}
+reduce.addEventListener?.('change',pulseBackground)
+const swingLabel=()=>p.swing===0?'Straight':p.swing===100?'Triplet':(50+p.swing/6).toFixed(1).replace(/\.0$/,'')+'%'
+
 function meterDialog(){
   modal('Metronome settings',`
     <h3>Time signature</h3><div class="meterSheet">${choose('beats',Array.from({length:16},(_,i)=>i+1),p.beats,'Beats per measure')} / ${choose('den',[2,4,8,16],p.den,'Beat unit')}</div>
     <div class="meterNote"></div>
     <div class="meterGroup"><h3>Accents</h3><div id="beatsRow"></div></div>
     <div class="meterGroup"><h3>Subdivision</h3><div id="division"></div></div>
-    <div class="meterGroup"><h3>Click sound</h3>${radio('sounds',voices.map((s,i)=>[i,s]),p.voice)}</div>
+    <label class="level swing">Swing<input id="swing" type="range" min="0" max="150" value="${p.swing}" aria-describedby="swingHint"><output></output></label>
+    <p class="smallNote" id="swingHint">Swings pairs at ×2 and ×4. Other grids stay even.</p>
+    <div class="meterGroup"><h3>Output</h3>${radio('output',[[0,'Sound'],[1,'Flash'],[2,'Both']],p.output)}</div>
+    <div id="clickGroup" class="meterGroup"><h3>Click sound</h3>${radio('sounds',voices.map((s,i)=>[i,s]),p.voice)}</div>
     ${level('click','Click level')}`,'meter')
   function paint(){
     all('.beat').forEach((el,i)=>active(el,p.accents[i]))
     all('#division button').forEach((el,i)=>active(el,p.div===i+1))
     all('#sounds button').forEach((el,i)=>active(el,p.voice===i))
+    all('#output button').forEach((el,i)=>active(el,p.output===i))
+    $('#clickGroup').hidden=$('[data-level="click"]',dialog).parentElement.hidden=p.output===1
+    $('.swing output').value=swingLabel()
+    $('#swing').setAttribute('aria-valuetext',swingLabel())
     indicators();meterLabel()
   }
   function buttons(){
@@ -341,6 +462,8 @@ function meterDialog(){
     p.accents=Array.from({length:16},(_,i)=>!i||i===3&&p.beats===6&&p.den===8)
     sound.edit();save();buttons()
   }
+  $('#swing').oninput=e=>{p.swing=+e.target.value;sound.edit();paint();deferSave()}
+  bindGroup('output',v=>{p.output=v;sound.edit();save();paint()})
   bindLevels(dialog);buttons()
 }
 function meterLabel(){
@@ -507,6 +630,7 @@ function fretValue(t,i,f){
   return [pretty(picked?.spelling[v]??rootName(key(),v)),v===picked?.rootPc]
 }
 function paintBoard(){
+  syncMusic()
   const t=sounding(),fs=currentFrets()
   all('#board .cell').forEach(el=>{
     const i=+el.dataset.i,f=+el.dataset.f,on=fs[i]===f,token=el.lastElementChild
@@ -565,7 +689,7 @@ function bindBoard(){
       return
     }
     selected[i]=selected[i]===f?null:f
-    if(selected[i]!==null)sound.pluck(course(sounding(),i,f),i)
+    if(selected[i]!==null&&!sound.playing)sound.pluck(course(sounding(),i,f),i)
     findId=null;find()
   }
   surface.onpointerdown=e=>{
@@ -600,18 +724,28 @@ function bindBoard(){
   const observer=new ResizeObserver(fit)
   observer.observe(neck);watchers.push(observer)
 }
+const explanation=[
+  '', 'A chord with one or more of its usual notes left out. It can still sound like that chord.', '',
+  'Chords whose root note is missing. Another instrument might play the root, or the other notes might imply it.',
+  'Chords you could create by adding notes to the ones you’ve selected.'
+]
 function allNames(){
   const k=key()
   const groups=tiers.map((tier,j)=>{
     const cs=result.candidates.filter(c=>c.tier===tier)
     if(!cs.length)return ''
-    return '<h3>'+['Exact','Omissions','Pedal bass','Possible rootless chords','Possible completions'][j]+'</h3>'+cs.map(c=>{
+    const title=['Exact','Omissions','Pedal bass','Possible rootless chords','Possible completions'][j]
+    const hint=explanation[j]?`<button class="hint" data-meaning="${j}" aria-label="Explain ${title}"><span>?</span></button>`:''
+    return `<h3 class="interpret">${title}${hint}</h3>`+cs.map(c=>{
       const num=k&&result.kind==='chords'?numberName(k,c.rootPc,c.t.type):''
       const message=[num,qualification(c),tier==='rootless'?'Bass '+pretty(rootName(k,c.bassPc)):''].filter(Boolean).join(' · ')
       return `<button class="candidate ${c===picked?'chosen':''}" data-candidate="${c.identity}"><b>${c.name}</b> <small>${message}</small></button>`
     }).join('')
   }).join('')
   modal('Interpretations','<p class="pitchList">'+noteList(result,picked,k)+'</p>'+groups)
+  all('.hint',dialog).forEach(b=>b.onclick=()=>{
+    modal(b.parentElement.firstChild.textContent,`<p class="lead">${explanation[+b.dataset.meaning]}</p>`,'help',true,b)
+  })
   all('[data-candidate]',dialog).forEach(el=>el.onclick=()=>{findId=el.dataset.candidate;closeView();find()})
 }
 function find(){
@@ -726,7 +860,7 @@ function drawDictionary(){
   paintBoard()
 }
 function wheelRow(){
-  return `<div class="dictResult"><div id="description"><div id="dictName"></div><div id="dictDetail"></div></div>${radio('numberSwitch',[[0,'Name'],[1,'Number']],+p.number)}${iconButton('listen','play','Play current voicing')}</div>
+  return `<div class="dictResult"><div id="description"><div id="dictName"></div><div id="dictDetail"></div></div>${radio('numberSwitch',[[0,'Name'],[1,'Number']],+p.number)}${iconButton('listen','listen','Play current voicing')}</div>
     <div id="wheelRow">${['Root','Qual','Ext','Bass','Pos'].map((s,i)=>`<div><label>${s}</label><div class="wheel" id="wheel${i}"></div></div>`).join('')}</div>`
 }
 function setupWheels(){
@@ -738,7 +872,7 @@ function setupWheels(){
       if(i===4){pos=v;drawDictionary();scrollPosition();return}
       p.forward=revise(p.forward,fields[i],v,key(),p.number)
       save();dictionary()
-    })
+    },i===0)
     wheels.push(w)
   })
   bindGroup('numberSwitch',v=>{p.number=!!v&&!!p.tonic;save();drawDictionary()})
@@ -898,10 +1032,21 @@ function keyboard(){
   if(cut)requestAnimationFrame(()=>{if(dialog.open)document.activeElement.scrollIntoView({block:'nearest'})})
 }
 function display(){
-  document.documentElement.classList.toggle('installed',navigator.standalone===true)
+  const doc=document.documentElement,view=window.visualViewport
+  const standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches
+  doc.classList.toggle('installed',navigator.standalone===true)
+  doc.classList.toggle('optimized',p.optimize)
+  // Use measured viewport geometry instead of inheriting body height.
+  // Ignore keyboard/pinch transients. Never synthesize missing screen pixels.
+  if(!p.optimize)doc.style.removeProperty('--measured')
+  else if((!view||view.scale===1)&&!document.activeElement.matches('input:not([type=range])')){
+    const available=view?view.height+view.offsetTop:innerHeight
+    const height=standalone?Math.max(available,innerHeight):Math.min(available,innerHeight)
+    if(height>0)doc.style.setProperty('--measured',Math.round(height)+'px')
+  }
   keyboard()
 }
-window.visualViewport?.addEventListener('resize',keyboard)
+window.visualViewport?.addEventListener('resize',display)
 window.addEventListener('pageshow',display)
 window.addEventListener('resize',display)
 document.addEventListener('visibilitychange',display)
