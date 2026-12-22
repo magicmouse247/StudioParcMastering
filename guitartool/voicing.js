@@ -2,7 +2,7 @@ import {chord,pc,project,mask,bit,count,course,presets} from './music.js'
 import {movedG,solve,profile,sourceWitness} from './hand.js'
 import seeds from './seeds.js'
 export const keyFor=(t,r,id,b)=>JSON.stringify([t.id,t.instrument,t.nominalScaleMm,t.maxPhysicalFret,t.fretKind,t.courses.map(c=>[c.nutPhysicalFret,...c.openMidi]),r,id,b])
-export const seedRows=(t,r,id,b)=>seeds[[t.id,id,r,b].join('|')]||[]
+export const seedRows=(t,r,id,b)=>seeds[[t.id,id,pc(r-(t.capo||0)),pc(b-(t.capo||0))].join('|')]||[]
 export function allowed(q,b,a){
   return a.bassPc===b&&!(a.mask&~q.full)&&!(q.required&~a.mask)&&count(a.mask)>=(q.typeId==='power'?2:3)
 }
@@ -52,15 +52,20 @@ function start(t,r,id,b){
     const item=build(t,q,b,fs,p,bonus,origin,w)
     if(item&&(!omits||item.omit.join()===omits.join()))bag.set(k,item)
   }
+  // Look up the uncapoed seed, validate its source witness, then locate
+  // its stops on this physical neck. offer() rechecks pitch, bass and reach.
+  const capo=t.capo||0
+  const locate=fs=>capo?fs.map(f=>f>0?f+capo:f):fs
   for(const [f,i,o,label] of seedRows(t,r,id,b)){
-    if(sourceWitness(f,i))offer(f,label?.startsWith('canon_seed_')?80:label?30:14,label||'GDB',null,o)
+    if(sourceWitness(f,i))offer(locate(f),label?.startsWith('canon_seed_')?80:label?30:14,label||'GDB',null,o)
   }
   if(t.courses.length===6&&t.instrument.startsWith('guitar')){
     for(const shape of movable){
       if(shape.id!==id)continue
-      for(let shift=pc(r-shape.root)-12;shift<=t.maxPhysicalFret;shift+=12){
-        const simple=shape.fs.map(n=>n===null?null:n+shift)
-        const corrected=simple.map((n,i)=>n===null?null:n+pc(presets.g6_standard.courses[i].openMidi[0]-t.courses[i].openMidi[0]+6)-6)
+      for(let shift=pc(r-capo-shape.root)-12;shift<=t.maxPhysicalFret-capo;shift+=12){
+        const relative=shape.fs.map(n=>n===null?null:n+shift)
+        const simple=locate(relative)
+        const corrected=locate(relative.map((n,i)=>n===null?null:n+pc(presets.g6_standard.courses[i].openMidi[0]-t.courses[i].openMidi[0]+capo+6)-6))
         offer(simple,14,'movable')
         if(shape.root===7&&shape.id==='major'){
           offer(simple.map((x,i)=>i<3?x:null),12,'G lower')

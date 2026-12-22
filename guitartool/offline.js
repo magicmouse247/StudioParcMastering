@@ -6,7 +6,15 @@ export function install(status){
   let applying=false
   sw.addEventListener('controllerchange',()=>{if(applying)location.reload()})
   sw.register('./sw.js',{scope:'./',updateViaCache:'none'}).then(reg=>{
+    let seen,serial=0
     const check=()=>{
+      const id=++serial
+      // A controller can claim the page before activation finishes. Wait for
+      // the worker itself before asking it to report cache completeness.
+      if(reg.active?.state==='activating'&&seen!==reg.active){
+        seen=reg.active
+        seen.addEventListener('statechange',check,{once:true})
+      }
       if(reg.waiting&&reg.active){
         status('An update is available. Stop playback and tap Update ready.',()=>{
           applying=true
@@ -15,7 +23,7 @@ export function install(status){
         })
       }else if(reg.active?.state==='activated'){
         const channel=new MessageChannel()
-        channel.port1.onmessage=e=>status(e.data?'Ready offline':'Cache incomplete. Reopen online to retry.')
+        channel.port1.onmessage=e=>id===serial&&status(e.data?'Ready offline':'Cache incomplete. Reopen online to retry.')
         reg.active.postMessage('check',[channel.port2])
       }
     }

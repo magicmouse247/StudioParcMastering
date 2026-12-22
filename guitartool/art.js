@@ -1,6 +1,11 @@
 // Small original line illustrations. Instrument artwork and hit areas share geometry.
 export const svg=(body,view='0 0 24 24',attr='')=>`<svg aria-hidden="true" viewBox="${view}" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" ${attr}>${body}</svg>`
 const icons={
+ pause:'<path d="M6 4h4v16H6zM14 4h4v16h-4z" stroke-width="1" fill="currentColor"/>',
+ right:'<path d="m9 5 7 7-7 7"/>',
+ adjust:'<path d="M2 7h5m5 0h10M2 17h10m5 0h5"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/>',
+ sine:'<path d="M1 12c4-15 7-15 11 0s7 15 11 0"/>',
+ triangle:'<path d="m1 12 5.5-10 11 20L23 12"/>',
  Metronome:'<path d="M4.5 21h15Q21 21 20.5 19.5L15 3.5Q14.7 2.5 13.5 2.5h-3Q9 2.5 8.8 3.5L3.5 19.5Q3 21 4.5 21Z"/><path d="M10 17 17 6M12.6 10.8l3.1 2"/><circle cx="10" cy="17" r="1" fill="currentColor"/>',
  Chords:'<rect x="3.2" y="3.2" width="17.6" height="17.6" rx="1.3"/><path d="M9 3.2v17.6M15 3.2v17.6M3.2 9h17.6M3.2 15h17.6"/>',
  Tuning:'<path d="M6.5 2.5V11a5.5 5.5 0 0 0 11 0V2.5M12 16.5v4.7"/><circle cx="12" cy="21.6" r=".6" fill="currentColor"/>',
@@ -25,9 +30,7 @@ export function rhythm(n){
   return svg(body,'0 0 26 25')
 }
 export function face(){
-  let ticks=''
-  for(let i=0;i<=48;i++)ticks+=`<path d="M0 -118v-${i%4?5:9}" transform="rotate(${i*5.625-135})" stroke-width="${i%4?1.25:1.7}"/>`
-  return svg(`${ticks}<circle r="108" stroke-width="2.1"/><g id="needle"><path stroke-width="2.55" d="M0 -10V-99"/><path d="M-8 -107.7q8 -.7 16 0" stroke="#03AFFD" stroke-width="7"/></g>`,'-134 -134 268 268','class="face"')
+  return svg('<circle r="108" stroke-width="1.65"/><g id="needle"><path stroke-width="2" d="M0 -1V-97"/><circle cy="-108" r="5.2" stroke="none" fill="#03AFFD"/></g>','-116 -116 232 232','class="face"')
 }
 export function grain(){
   let seed=194
@@ -49,10 +52,11 @@ export function bridge(t,e){
 }
 export function head(t,e,w,h){
   const n=t.courses.length,bowed=t.fretKind==='reference_positions'
+  if(e&&n===6&&(t.instrument==='guitar6'||t.instrument==='custom'))return inlineHead(t,w,h)
   const left=Math.ceil(n/2),cx=w/2,rows=left
-  const width=Math.min(w*(bowed?.29:e?.36:.38),156),a=width/2
+  const width=Math.min(w*(bowed?.29:e?.36:.38),h*.51,162),a=width/2
   const top=Math.max(0,Math.min(h*.08,16)),bottom=h-4
-  const crown=Math.min(27,h*.14)
+  const crown=Math.min(32,h*.11)
   const shape=bowed?
     `M${-a*.7} ${top+crown} Q0 ${top} ${a*.7} ${top+crown}L${a*.52} ${bottom-22}L${a*.65} ${bottom}H${-a*.65}L${-a*.52} ${bottom-22}Z`:e?
     `M${-a*.82} ${bottom}L${-a} ${top+crown*1.7}Q${-a} ${top} ${-a*.35} ${top}Q${a*.3} ${top} ${a*.6} ${top+crown*1.3}L${a} ${top+crown*2.2}L${a*.68} ${bottom}Z`:
@@ -71,7 +75,33 @@ export function head(t,e,w,h){
       <rect x="${end-9}" y="-11" width="18" height="22" rx="${bowed?9:6}" fill="${bowed?'#201512':'#d6c5b4'}"/>
       <circle cx="${x}" r="10" fill="#e8d3b9"/><circle cx="${x}" r="5" fill="#ab9179"/></g>
       <path d="M${x} ${gy}L${nutX} ${h}${pair?'M'+(x+3)+' '+gy+'L'+(nutX+3)+' '+h:''}" stroke="#efddc5" stroke-width="${pair?1:1.9}"/>`
-    labels+=`<button class="peg ${side<0?'onLeft':'onRight'} ${pair?'duo':''}" data-peg="${i}" aria-label="Course ${c.number}, ${c.openNotes.join(' and ')}" style="${side===1?'right':'left'}:0;top:${gy}px;width:${cx-7}px;--badge:${Math.min(78,cx-a-32)}px;height:${Math.min(48,zone/count-1)}px"><span>${c.openNotes.map(s=>s.replaceAll('#','♯').replaceAll('b','♭')).join(' / ')}</span></button>`
+    labels+=`<button class="peg ${side<0?'onLeft':'onRight'} ${pair?'duo':''}" data-peg="${i}" aria-label="Course ${c.number}, ${c.openNotes.join(' and ')}" style="${side===1?'right':'left'}:0;top:${gy}px;width:${cx-7}px;--badge:${Math.min(78,cx-a-32)}px;height:${Math.min(61,zone/count-1)}px"><span>${c.openNotes.map(s=>s.replaceAll('#','♯').replaceAll('b','♭')).join(' / ')}</span></button>`
   })
   return svg(`<g transform="translate(${cx} 0)" stroke-width="1.35"><path d="${shape}" fill="#493024"/><clipPath id="burl"><path d="${shape}"/></clipPath><g clip-path="url(#burl)">${Array.from({length:110},(_,i)=>`<path d="M${-a+width*i/110} 0q${Math.sin(i*21)*7} ${h*.4} 0 ${h}" opacity=".16" stroke-width="${i%4?.85:1.8}" stroke="${i%5?'#130806':'#c88761'}"/>`).join('')}</g>${art}<path d="M${-a*.62} ${bottom}h${a*1.24}v4h${-a*1.24}Z" fill="#e5d1bf"/></g>`,`0 0 ${w} ${h}`)+labels
+}
+// Face-on, string 6 nearest the nut. Posts stand along one sloped edge.
+// Each string meets its own post tangentially, clear of lower hardware.
+function inlineHead(t,w,h){
+  const cx=w/2,a=Math.min(48,w*.132,h*.155)
+  const y0=h-41,step=(h-86)/5
+  const x=i=>a*(-1+2*i/5)-5,y=i=>y0-step*i
+  const edge=x(5)-24,base=x(0)-24
+  const outline=`M${-a-6} ${h-4}Q${-a-6} ${h-23} ${base} ${y0}
+    L${edge} ${y(5)}Q${edge+7} 6 ${x(5)+24} 6
+    C${x(5)+78} 6 ${x(5)+75} ${y(5)+34} ${x(5)+41} ${y(5)+40}
+    Q${x(5)+17} ${y(5)+43} ${x(5)+18} ${y(5)+62}
+    L${a+12} ${y0-28}Q${a+12} ${y0} ${a+6} ${h-14}V${h-4}Z`
+  let hardware='',labels='',strings=''
+  t.courses.forEach((c,i)=>{
+    const px=x(i),py=y(i),length=43
+    hardware+=`<g transform="translate(${px} ${py})"><path d="M0 0H-${length}" stroke-width="6"/><path d="M0 0H-${length}" stroke="#dacbbd" stroke-width="3"/>
+    <rect x="-53" y="-11.5" width="18" height="23" rx="6" fill="#dacbbd"/>
+    <circle r="10.5" fill="#ecd8c4"/><circle r="6" fill="#b39880"/></g>`
+    strings+=`<path d="M${px+5} ${py}V${h-4}" stroke="#f2e4d4" stroke-width="${2.3-i*.22}"/>`
+    const badge=Math.min(72,w*.215,cx+x(0)-60)
+    const left=cx+px-60-badge
+    labels+=`<button class="peg inline" data-peg="${i}" aria-label="Course ${c.number}, ${c.openNotes[0]}" style="left:${left}px;top:${py}px;--badge:${badge}px;width:${cx+px-left+12}px;height:${Math.min(56,step-1)}px"><span>${c.openNotes[0].replaceAll('#','♯').replaceAll('b','♭')}</span></button>`
+  })
+  const texture=Array.from({length:126},(_,i)=>`<path d="M${base+i*1.67} 0q${Math.sin(i*17)*5} ${h*.64} 0 ${h}" stroke-width="${i%4?1:2}" stroke="${i%5?'#130806':'#c88761'}"/>`).join('')
+  return svg(`<g transform="translate(${cx} 0)" stroke-width="1.35"><path d="${outline}" fill="#493024"/><clipPath id="burl"><path d="${outline}"/></clipPath><g clip-path="url(#burl)" opacity=".15">${texture}</g>${hardware}${strings}<rect x="${-a-6}" y="${h-4}" width="${2*a+12}" height="4" fill="#eddbc5"/></g>`,`0 0 ${w} ${h}`)+labels
 }
