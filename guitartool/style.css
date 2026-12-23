@@ -405,12 +405,18 @@ dialog{background:transparent}
 #optimize[aria-checked=true] i{background:var(--cyan)}
 #optimize[aria-checked=true] i:after{margin-left:auto}
 #layoutHint{margin-top:0}
-html.optimized body{height:var(--measured,100%);--nav:54px}
-/* Only borrow unused space above the gesture band on portrait phones
-   with a standard deep inset. Buttons remain centred above the indicator. */
-@media(orientation:portrait) and (max-width:500px){
- html.optimized #app{padding-bottom:min(var(--bottom),max(22px,calc(var(--bottom) - 12px)))}
-}
+/* Set the launch document itself to the large viewport. The grid alone
+   tracks reachable height and spends each system inset exactly once. */
+html.installed.optimized,html.installed.optimized body{height:100vh;min-height:100vh}
+html.installed.optimized #app{max-height:var(--reachable,100%);--nav:54px}
+#layoutLine,#checkLayout,#geometry dl>div{display:flex;align-items:center;justify-content:space-between;gap:6px}
+#layoutLine #layoutHint{margin:0}
+#checkLayout{min-height:34px;color:var(--active);font-size:14px;font-weight:500;white-space:nowrap}
+#checkLayout svg{width:14px;height:14px}
+#geometry dl{margin:18px 0}
+#geometry dl>div{min-height:40px;border-bottom:1px solid #070e1130;font-size:15px}
+#geometry dd{margin:0;font-weight:600}
+#geometry p:not(.lead){color:var(--soft);font-size:14px;line-height:1.42}
 .interpret{display:flex;align-items:center}
 .hint{height:38px;width:40px;margin:-10px 0;color:var(--active);display:grid;place-items:center}
 .hint span{font-size:12px;line-height:16px;width:18px;height:18px;border-radius:50%;border:1px solid currentColor;letter-spacing:0}
@@ -426,7 +432,7 @@ dialog[data-kind=meter] .level.swing{grid-template-columns:53px 1fr 62px}
 #output{height:40px}
 dialog[data-kind=playback] .sheet-body{padding:10px 2px 12px}
 dialog[data-kind=playback] section{margin-top:clamp(16px,2.7cqh,26px)}
-dialog[data-kind=global] .sheet-body{padding:10px 2px 10px}
+dialog[data-kind=global] .sheet-body{padding:7px 2px 4px}
 dialog[data-kind=global] .info p{margin:5px 0 4px}
 dialog[data-kind=global] .info p:empty{display:none}
 dialog[data-kind=playback] .group{height:40px}
@@ -453,3 +459,30 @@ dialog[data-kind=playback] .group{height:40px}
  #rate{font-size:18px}
  #link{min-width:102px;font-size:13px}
 }
+
+/* Number notation and the optional lock share the existing readout. */
+#notation{flex:none}
+#lockLabel{display:flex;justify-content:center;align-items:center;gap:6px;cursor:pointer;min-height:25px;text-transform:none;letter-spacing:0;font-size:13px;font-weight:500;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+#stay{appearance:none;-webkit-appearance:none;display:grid;place-items:center;margin:0;padding:0;width:14px;height:14px;border:1.2px solid var(--ink);border-radius:3px;cursor:pointer}
+#stay:checked{background:var(--cyan)}
+#stay:checked:after{content:"";width:7px;height:4px;border-left:1.7px solid;border-bottom:1.7px solid;transform:translateY(-1px) rotate(-45deg)}
+#wheel1[aria-readonly=true]{overflow:hidden;pointer-events:none;cursor:default}
+#wheel1[aria-readonly=true] .chosen,#wheelRow label:has(+ [aria-readonly=true]){color:var(--active)}
+#dictName:has(.lengthy) span{white-space:normal;overflow-wrap:anywhere}
+.dictResult:has(#lockLabel:not([hidden])){padding:0}
+.dictResult:has(#stay:checked) #dictName b:not(.lengthy){font-size:23px}
+@media(max-width:374px){.dictResult:has(#stay:checked) #dictName b:not(.lengthy){font-size:21px}}
+.dictResult:has(#stay:checked) #dictName b{overflow-wrap:normal}
+.dictResult:has(#stay:checked) #dictName span{max-width:100%;white-space:normal;overflow-wrap:anywhere}
+@container(min-height:736px){
+  html.installed.optimized .chords{--roomy:1}
+  html.installed.optimized .modeRow{margin-bottom:clamp(2px,calc(18cqh - 131px),10px)}
+  html.installed.optimized #wheelRow{margin-top:2px}
+  html.installed.optimized .tuneControls{padding-top:10px}
+  html.installed.optimized #head{margin-top:clamp(8px,calc(50cqh - 360px),28px)}
+  html.installed.optimized .metro{padding-block:5px 9px}
+}
+@container(min-height:736px) and (max-height:779px){
+  html.installed.optimized .chords{--strum:72px;--nut:36px}
+}
+

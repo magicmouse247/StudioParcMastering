@@ -7,7 +7,7 @@ async function cached(reg,sw){
   if(reg.waiting||!sw.controller||sw.controller.scriptURL!==new URL('sw.js',reg.scope).href)return false
   const prefix='lila:guitar-tool:'+reg.scope+'|'
   const names=(await caches.keys()).filter(n=>n.startsWith(prefix))
-  if(names.length!==1||!names[0].startsWith(prefix+'1.2.0-'))return false
+  if(names.length!==1||!names[0].startsWith(prefix+'1.3.0-'))return false
   const files=new Set((await (await caches.open(names[0])).keys()).map(r=>r.url))
   return assets.every(name=>files.has(new URL(name,reg.scope).href))
 }

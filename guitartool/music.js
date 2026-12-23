@@ -92,8 +92,7 @@ export function numberName(k,r,type){
   if(!k)return ''
   return pretty(degreeFor(k,r)+(/^\d/.test(type.suffix)?'\u2009':'')+type.suffix)
 }
-export function template(rootPc,typeId){
-  const type=registry[typeId]
+export function template(rootPc,typeId,type=registry[typeId]){
   const degrees=type.degrees.map(d=>({...d,p:pc(d.pc+rootPc),bit:bit(d.pc+rootPc)}))
   const full=mask(degrees.map(d=>d.p)), required=mask(degrees.filter(d=>d.required).map(d=>d.p))
   return {type,rootPc,typeId,degrees,full,required,byPc:Object.fromEntries(degrees.map(d=>[d.p,d]))}
@@ -125,4 +124,46 @@ export function revise(s,field,value,k,number){
   if(field==='bass')b=value
   if(!chord(r,id)?.byPc[b])b=r
   return {r,id,b}
+}
+
+// The forward dictionary can request tertian stacks beyond the recognition
+// vocabulary. Index exact interval sequences, including register and spelling.
+// Both the worker and main thread build the same small, deterministic index.
+const stackIds=new Map(),natural=[0,4,7,11,14,17,21]
+function stack(k,degree,level){
+  return natural.slice(0,3+level).map((base,i)=>{
+    const semitones=pc(k.pcs[(degree+2*i)%7]-k.pcs[degree])+(i>=4?12:0)
+    const token=accidental(semitones-base)+(2*i+1)
+    return {token,degree:2*i+1,semitones,pc:pc(semitones),
+      required:token!=='5'&&(i<=3||i===2+level)}
+  })
+}
+const signature=ds=>ds.map(d=>d.token).join('_')
+function indexStack(degrees){
+  const sig=signature(degrees)
+  const match=types.find(t=>signature(t.degrees)===sig)
+  if(match){stackIds.set(sig,match.id);return}
+  // A flat fifth defines the diminished triad. Inner colours above the
+  // seventh can be omitted, but the UI must name any absent interval.
+  const dim=degrees[2].token==='b5',minor=degrees[1].token==='b3'
+  const quality=dim?'Dim':minor?'Min':'Maj'
+  const altered=degrees.slice(4).map(d=>d.token).filter(s=>/^[b#]/.test(s))
+  const top=degrees.at(-1).token
+  const base=minor?(degrees.length>=6?'m11':'m7'):(top==='13'?'maj13':'maj9')
+  if(dim)altered.unshift('b5')
+  const suffix=base+'('+altered.join(',')+')'
+  const id='stack-'+sig
+  const type={id,suffix,quality,extension:top,degrees,pitchClassMask:mask(degrees.map(d=>d.pc))}
+  stackIds.set(sig,id)
+  for(const r of roots())table[r+'|'+id]=template(r,id,type)
+}
+// All supported modes are rotations of this interval family. Their actual
+// notes and the pitch used for lookup always come from the player's key.
+const reference=keyOf('C')
+for(let i=0;i<7;i++)for(let l=0;l<5;l++)indexStack(stack(reference,i,l))
+export function harmonize(k,degree,level){
+  if(!k||!Number.isInteger(degree)||degree<0||degree>6||!Number.isInteger(level)||level<0||level>4)
+    throw RangeError('Select a key, degree and extension level')
+  const id=stackIds.get(signature(stack(k,degree,level)))
+  return chord(k.pcs[degree],id)
 }

@@ -1,4 +1,4 @@
-Guitar Tool • LILA DSP   1.2.0
+Guitar Tool • LILA DSP   1.3.0
 
 The normalized seed index includes adapted guitar and ukulele data from @tombatossals/chords-db 0.5.1, https://github.com/tombatossals/chords-db. Original drawings and sound synthesis. Full research provenance and fixture mapping in the private release archive.
 

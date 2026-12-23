@@ -12,6 +12,17 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <link rel="icon" href="./icon-192.png">
 <link rel="apple-touch-icon" href="./apple.png">
+<script>
+// Resolve the saved Home Screen preference before WebKit's first layout.
+try {
+  if (navigator.standalone || matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches) {
+    const root = document.documentElement
+    root.classList.add('installed')
+    const key = 'lila:guitar-tool:v1:' + new URL('./',location.href).pathname
+    if (JSON.parse(localStorage.getItem(key) || '{}').optimize === true) root.classList.add('optimized')
+  }
+} catch {}
+</script>
 <link rel="stylesheet" href="./style.css">
 <script type="module" src="./app.js"></script>
 </head>

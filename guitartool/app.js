@@ -1,5 +1,5 @@
 import {maxCapo,retune,effective} from './instrument.js'
-import {tunings,presets,registry,qualities,extensions,modes,tonics,pc,hz,course,custom,named,project,clamp,pretty,toneLabel,keyOf,rootName,numberName,roots,chord,names,symbol,revise} from './music.js'
+import {tunings,presets,registry,qualities,extensions,modes,tonics,pc,hz,course,count,bit,custom,named,project,clamp,pretty,toneLabel,keyOf,rootName,numberName,roots,chord,names,symbol,revise,harmonize} from './music.js'
 import {recognize,noteList,qualification,tiers} from './recognition.js'
 import {instant,search,keyFor} from './voicing.js'
 import {Sound} from './sound.js'
@@ -20,7 +20,7 @@ function notify(s,time=4400){
   clearTimeout(noticeTimer);noticeTimer=setTimeout(()=>el.hidden=true,time)
 }
 const defaults={capo:0,tab:0,dict:false,tuning:'g6_standard',tonic:'',mode:'ionian',number:false,electric:false,a:440,pluck:false,triangle:false,
-  optimize:false,output:0,swing:0,link:true,speed:120,split:2,strum:false,pick:0,brush:1,loop:true,
+  stay:false,scale:{degree:0,level:0,inversion:0},optimize:false,output:0,swing:0,link:true,speed:120,split:2,strum:false,pick:0,brush:1,loop:true,
   bpm:120,beats:4,den:4,div:1,voice:0,accents:Array.from({length:16},(_,i)=>!i),
   volume:85,click:83,strings:86,tone:80,customs:[],forward:{r:0,id:'major',b:0}}
 const p={...defaults}
@@ -37,7 +37,12 @@ function read(){
     if(tonics.includes(s.tonic))p.tonic=s.tonic
     if(modes.includes(s.mode))p.mode=s.mode
     if(!p.tonic)p.number=false
-    if(s.forward&&chord(s.forward.r,s.forward.id)?.byPc[s.forward.b]&&Number.isInteger(s.forward.r)&&Number.isInteger(s.forward.b))p.forward=s.forward
+    if(!p.number)p.stay=false
+    const {degree,level,inversion}=s.scale||{}
+    if([degree,level,inversion].every(Number.isInteger)&&degree>=0&&degree<=6&&level>=0&&level<=4&&inversion>=0&&inversion<=level+2)
+      p.scale={degree,level,inversion}
+    else p.stay=false
+    if(s.forward&&Object.hasOwn(registry,s.forward.id)&&chord(s.forward.r,s.forward.id)?.byPc[s.forward.b]&&Number.isInteger(s.forward.r)&&Number.isInteger(s.forward.b))p.forward=s.forward
     if(Array.isArray(s.customs))for(const item of s.customs){
       if(typeof item?.id==='string'&&/^local-[a-z0-9-]+$/.test(item.id)){custom(item);p.customs.push(item)}
     }
@@ -55,7 +60,35 @@ window.addEventListener('pagehide',()=>{if(pendingSave)save()})
 const available=()=>[...tunings,...p.customs.map(custom)]
 const tuning=()=>presets[p.tuning]||custom(p.customs.find(x=>x.id===p.tuning))
 p.capo=Math.min(p.capo,maxCapo(tuning()))
-const key=()=>keyOf(p.tonic,p.mode)
+let keyCache
+function key(){
+  if(!p.tonic)return null
+  if(keyCache?.tonic!==p.tonic||keyCache.mode!==p.mode)keyCache=keyOf(p.tonic,p.mode)
+  return keyCache
+}
+// Keep a separate degree, stack depth and inversion so that key changes
+// preserve musical roles. The original unrestricted selection stays intact.
+const locked=()=>p.stay&&p.number&&!!p.tonic
+function forward(k=key()){
+  if(!locked())return p.forward
+  const {degree,level,inversion}=p.scale,q=harmonize(k,degree,level)
+  return {r:q.rootPc,id:q.typeId,b:q.degrees[inversion].p}
+}
+let freeShape=null
+function setLock(on){
+  if(on&&p.number&&p.tonic){
+    const k=key(),{r,id,b}=forward(k)
+    const degree=Math.max(0,k.pcs.indexOf(r)),source=chord(r,id)
+    const top=Math.max(...source.degrees.map(d=>d.degree))
+    const level=[7,9,11,13].filter(n=>top>=n).length
+    const q=harmonize(k,degree,level)
+    const inversion=r===q.rootPc?q.degrees.findIndex(d=>d.p===b):-1
+    p.scale={degree,level,inversion:Math.max(0,inversion)}
+    freeShape={key:jobKey,f:positions[pos]?.f.join(',')}
+    p.stay=true
+  }else p.stay=false
+  save();dictionary()
+}
 let selected=tuning().courses.map(()=>null),findId=null,positions=[],pos=0,jobKey='',busy=false,truncated=false,failed=false
 let scrolls=[0,0],wheels=[],watchers=[],cancels=[],draft=null,offStatus='Checking offline files…',update=null
 const sound=new Sound(p,indicators,notify)
@@ -161,16 +194,20 @@ function settings(){
   if(dialog.open)closeView()
   modal('Settings',`<h3>Levels</h3>${level('volume','Master')}${level('click','Click')}${level('strings','Pluck')}${level('tone','Reference')}
     <div class="line">Concert A ${concert('setupA')}</div>${stopPitch()}
-    <div class="info"><div class="version"><b>Guitar Tool · 1.2.0</b><span id="cacheState"></span></div><p id="clockStatus"></p>
+    <div class="info"><div class="version"><b>Guitar Tool · 1.3.0</b><span id="cacheState"></span></div><p id="clockStatus"></p>
     <p>${storageOK?'Clearing site data erases local settings and tunings.':'Storage unavailable. Changes are temporary.'}</p></div>
     <div class="info"><h3>Add to Home Screen</h3><p>In Safari, tap Share → Add to Home Screen. Enable Open as Web App if offered, then tap Add.</p>
     <p>Open online once and check for Ready offline.</p>
     <button id="optimize" role="switch" aria-checked="${p.optimize}" aria-describedby="layoutHint">Optimize Home Screen layout<i></i></button>
-    <p id="layoutHint">Use if the installed app’s tabs sit too high.</p></div>
+    <div id="layoutLine"><p id="layoutHint">Use if tabs sit too high.</p><button id="checkLayout">Check layout ${icon('right')}</button></div></div>
     <button id="aboutLock" class="moreLine">Keeping the screen on ${icon('right')}</button>`,'global')
   $('#optimize').onclick=e=>{
     p.optimize=!p.optimize;e.currentTarget.setAttribute('aria-checked',p.optimize)
-    save();display()
+    save();settleDisplay()
+  }
+  $('#checkLayout').onclick=()=>{
+    modal('Layout check','<div id="geometry"></div>','help',true,$('#checkLayout'))
+    display()
   }
   $('#aboutLock').onclick=()=>wakeHelp(true)
   bindLevels(dialog);hookStop();indicators()
@@ -251,9 +288,18 @@ function context(message=''){
   $('#mode').disabled=!p.tonic
   $('#key').onchange=$('#mode').onchange=()=>{
     p.tonic=$('#key').value;p.mode=$('#mode').value;$('#mode').disabled=!p.tonic
-    if(!p.tonic)p.number=false
+    if(!p.tonic)p.stay=p.number=false
     save();refreshTitle()
-    if(p.tab===1)p.dict?drawDictionary():find()
+    if(p.tab===1&&p.dict)dictionary()
+    else{
+      // A dormant board can still hold a worker and a scrolled grip.
+      // Invalidate only if the new key has changed the requested notes.
+      const {r,id,b}=forward()
+      if(jobKey&&jobKey!==keyFor(sounding(),r,id,b)){
+        cancelJob();jobKey='';positions=[];pos=0;busy=false
+      }
+      if(p.tab===1)find()
+    }
   }
   $('#capo').onchange=e=>setTuning(p.tuning,+e.target.value)
   $('#instrument').onchange=e=>setTuning(available().find(t=>t.instrument===e.target.value).id)
@@ -624,7 +670,7 @@ let picked=null,result=null
 function fretValue(t,i,f){
   const n=course(t,i,f)[0],v=pc(n)
   if(p.dict){
-    const q=chord(p.forward.r,p.forward.id)
+    const {r,id}=forward(),q=chord(r,id)
     return [toneLabel(q.byPc[v].token),v===q.rootPc]
   }
   return [pretty(picked?.spelling[v]??rootName(key(),v)),v===picked?.rootPc]
@@ -713,7 +759,9 @@ function bindBoard(){
     const h=neck.clientHeight
     if(h===neck.lastHeight||h<28)return
     neck.lastHeight=h
-    const rows=Math.min(Math.floor(h/28),Math.max(12,Math.round(h/31)))
+    const original=Math.min(Math.floor(h/28),Math.max(12,Math.round(h/31)))
+    const roomy=getComputedStyle(neck).getPropertyValue('--roomy').trim()==='1'
+    const rows=roomy?Math.max(1,Math.floor(h/28.6)):original
     const height=Math.floor(h*64/rows)/64
     neck.style.setProperty('--fretH',height+'px')
     if(!p.dict)lastRow=height
@@ -784,16 +832,25 @@ function cancelJob(){
   if(worker){worker.terminate();worker=null}
 }
 function dictionary(){
-  const t=sounding(),{r,id,b}=p.forward
+  const t=sounding(),{r,id,b}=forward()
   const key=keyFor(t,r,id,b)
-  if(jobKey===key){drawDictionary();return}
+  if(jobKey===key){
+    if(!locked()&&freeShape?.key===key){
+      const saved=positions.findIndex(o=>o.f.join(',')===freeShape.f)
+      if(saved>=0){pos=saved;scrollPosition()}
+      freeShape=null
+    }
+    drawDictionary();return
+  }
   cancelJob()
   const seq=jobId
   let initialShape
   jobKey=key;busy=false;failed=false;truncated=false
   function show(v,done){
     if(jobKey!==key||seq!==jobId)return
-    const keep=busy&&positions[pos]!==initialShape&&positions[pos]?.f.join(',')
+    const keep=busy&&(positions[pos]!==initialShape||locked()&&sound.playing)&&positions[pos]?.f.join(',')
+      ||(!locked()&&freeShape?.key===key&&freeShape.f)
+    if(!locked()&&done)freeShape=null
     positions=v.items;pos=keep?positions.findIndex(o=>o.f.join(',')===keep):-1
     if(pos<0)pos=v.initial
     if(!done)initialShape=positions[pos]
@@ -805,7 +862,11 @@ function dictionary(){
     if(p.tab===1&&p.dict){drawDictionary();scrollPosition()}
   }
   if(cache.has(key)){const hit=cache.get(key);cache.delete(key);show(hit,true);return}
-  show(instant(t,r,id,b),false)
+  // New scale colours have no curated seeds. Try a small synchronous
+  // search so the next tick can play while the full worker ranks positions.
+  let preview=instant(t,r,id,b)
+  if(locked()&&!preview.items.length)preview=search(t,r,id,b,{budget:6500,maxMs:6})
+  show(preview,false)
   function fallback(){
     if(seq!==jobId)return
     worker?.terminate();worker=null;clearTimeout(workerTimer)
@@ -830,7 +891,7 @@ function dictionary(){
 }
 function drawDictionary(){
   if(!$('#wheelRow'))return
-  const k=key(),{r,id,b}=p.forward,q=chord(r,id),s=positions[pos],sp=names(q,k)
+  const k=key(),{r,id,b}=forward(k),q=chord(r,id),s=positions[pos],sp=names(q,k)
   const number=p.number&&!!k,diatonic=k&&!(q.full&~k.mask)
   const label=symbol(q,b,k),num=numberName(k,r,q.type)
   const tips=[]
@@ -838,29 +899,61 @@ function drawDictionary(){
   if(s?.stretch)tips.push('Stretch')
   if(busy)tips.push('Searching…')
   else if(failed)tips.push('Search failed')
-  else if(!s)tips.push(truncated?'Search limited · no match yet':'No shape · try another bass')
+  else if(!s){
+    const capacity=sounding().courses.reduce((n,c)=>n+new Set(c.openMidi.map(pc)).size,0)
+    const needed=count(q.required|bit(b))
+    tips.push(truncated?'Search limited · no match yet':locked()&&needed>capacity?
+      'No shape · needs '+needed+' notes':'No shape · try another bass')
+  }
   else if(truncated)tips.push('Limited search')
   if(!tips.length&&s)tips.push(s.hi?'Fret'+(s.lo===s.hi?' ':'s ')+s.lo+(s.lo===s.hi?'':'–'+s.hi):'Open')
   $('#dictName').innerHTML=`<b class="${label.length>9?'lengthy':''}">${label}</b>${num?'<span class="'+(diatonic?'inKey':'')+'">'+num+'</span>':''}`
   $('#dictDetail').textContent=tips.join(' · ')
   $('#listen').disabled=!s
+  const auto=locked()
+  $('#notation').hidden=!k
   $('#numberSwitch').hidden=!k
+  $('#lockLabel').hidden=!number
+  $('#stay').checked=auto
+  $('#stay').disabled=!number
   all('#numberSwitch button').forEach((el,i)=>active(el,!!i===number))
+  const title=$('#dictName b')
+  if(locked()&&label.length>7){
+    // Keep accidentals and slash bass together, even with double flats.
+    title.innerHTML=label.replace(/[(\/]/g,c=>'<wbr>'+c)
+    title.style.whiteSpace='nowrap'
+    const space=$('#description').clientWidth
+    if(title.scrollWidth>space){
+      const size=parseFloat(getComputedStyle(title).fontSize)
+      title.style.fontSize=Math.max(15,Math.floor(size*space/title.scrollWidth))+'px'
+    }
+    title.style.whiteSpace=''
+  }
   const row=(key,label,quiet=false)=>({key,label,quiet})
-  wheels[0].set(roots(k).map(x=>{
+  wheels[0].set((auto?k.pcs:roots(k)).map(x=>{
     const hint=k?.byPc[x]
-    const chosenQuality=x===r?extensions(q.type.quality)[0]:null
+    const chosenQuality=!auto&&x===r?extensions(q.type.quality)[0]:null
     const txt=number?(chosenQuality?numberName(k,x,chosenQuality):hint?.label??numberName(k,x,registry.major)):rootName(k,x)
     return row(x,pretty(txt),!!k&&!hint)
   }),r)
-  wheels[1].set(qualities.map(v=>row(v,v)),q.type.quality)
-  wheels[2].set(extensions(q.type.quality).map(t=>row(t.id,t.extension==='none'?'—':pretty(t.extension))),id)
+  const qual=$('#wheel1')
+  wheels[1].set((auto?[q.type.quality]:qualities).map(v=>row(v,v)),q.type.quality)
+  qual.previousElementSibling.textContent=auto?'Auto':'Qual'
+  qual.setAttribute('aria-label',auto?'Quality, automatic':'Quality')
+  qual.setAttribute('aria-readonly',auto);qual.setAttribute('aria-disabled',auto)
+  qual.tabIndex=auto?-1:0
+  if(auto){
+    wheels[2].set([0,1,2,3,4].map(i=>{
+      const q=harmonize(k,p.scale.degree,i)
+      return row(i,i===0?'—':i===1?pretty(q.type.extension):pretty(q.degrees.at(-1).token))
+    }),p.scale.level)
+  }else wheels[2].set(extensions(q.type.quality).map(t=>row(t.id,t.extension==='none'?'—':pretty(t.extension))),id)
   wheels[3].set(q.degrees.map(d=>row(d.p,pretty(sp[d.p]))),b)
   wheels[4].set(positions.map((item,i)=>row(i,(i+1)+'/'+positions.length)),pos)
   paintBoard()
 }
 function wheelRow(){
-  return `<div class="dictResult"><div id="description"><div id="dictName"></div><div id="dictDetail"></div></div>${radio('numberSwitch',[[0,'Name'],[1,'Number']],+p.number)}${iconButton('listen','listen','Play current voicing')}</div>
+  return `<div class="dictResult"><div id="description"><div id="dictName"></div><div id="dictDetail"></div></div><div id="notation">${radio('numberSwitch',[[0,'Name'],[1,'Number']],+p.number)}<label id="lockLabel" hidden><input id="stay" type="checkbox">Stay in key</label></div>${iconButton('listen','listen','Play current voicing')}</div>
     <div id="wheelRow">${['Root','Qual','Ext','Bass','Pos'].map((s,i)=>`<div><label>${s}</label><div class="wheel" id="wheel${i}"></div></div>`).join('')}</div>`
 }
 function setupWheels(){
@@ -870,12 +963,23 @@ function setupWheels(){
       if(!settled)return
       if(v==null)return
       if(i===4){pos=v;drawDictionary();scrollPosition();return}
-      p.forward=revise(p.forward,fields[i],v,key(),p.number)
+      if(locked()){
+        const a=p.scale,k=key()
+        if(i===1)return
+        if(i===0)a.degree=k.pcs.indexOf(v)
+        if(i===2){a.level=v;if(a.inversion>2+v)a.inversion=0}
+        if(i===3)a.inversion=harmonize(k,a.degree,a.level).degrees.findIndex(d=>d.p===v)
+      }else p.forward=revise(p.forward,fields[i],v,key(),p.number)
       save();dictionary()
     },i===0)
     wheels.push(w)
   })
-  bindGroup('numberSwitch',v=>{p.number=!!v&&!!p.tonic;save();drawDictionary()})
+  bindGroup('numberSwitch',v=>{
+    p.number=!!v&&!!p.tonic
+    if(!p.number)p.stay=false
+    save();dictionary()
+  })
+  $('#stay').onchange=e=>setLock(e.target.checked)
   $('#listen').onclick=playAll
 }
 function toneSwitch(){return icon(p.electric?'electric':'acoustic')+(p.electric?'Electric':'Acoustic')}
@@ -1026,33 +1130,59 @@ function editor(editing){
 }
 function keyboard(){
   const view=window.visualViewport
-  const edit=dialog.open&&document.activeElement.matches('input:not([type=range])')
+  const edit=dialog.open&&document.activeElement.matches('input:not([type=range]):not([type=checkbox])')
   const cut=edit&&view&&view.scale===1?Math.max(0,innerHeight-view.height-view.offsetTop):0
   document.body.style.setProperty('--occluded',cut+'px')
   if(cut)requestAnimationFrame(()=>{if(dialog.open)document.activeElement.scrollIntoView({block:'nearest'})})
 }
+const installed=()=>navigator.standalone===true||matchMedia('(display-mode: standalone), (display-mode: fullscreen)').matches
+function geometry(){
+  const out=$('#geometry')
+  if(!out)return
+  const doc=document.documentElement,app=$('#app'),view=window.visualViewport
+  const root=doc.getBoundingClientRect(),box=app.getBoundingClientRect(),nav=$('nav').getBoundingClientRect()
+  const css=getComputedStyle(app),top=parseFloat(css.paddingTop),bottom=parseFloat(css.paddingBottom)
+  const round=Math.round,h=round(box.height),screenH=screen.height
+  const verdict=!installed()?'Browser layout':h+1<screenH?'Short viewport':Math.abs(h-screenH)<=1?'Full height':'Installed layout'
+  const rows=[
+    ['Optimize',p.optimize?'On':'Off'],['Screen',screen.width+' × '+screenH],
+    ['Window / visual',innerHeight+' / '+(view?round(view.height):'—')],
+    ['Layout / root',doc.clientHeight+' / '+round(root.height)],
+    ['App height',h],['Safe area, top / bottom',round(top)+' / '+round(bottom)],
+    ['Navigation, top / bottom',round(nav.top)+' / '+round(nav.bottom)],
+    ['Space below tabs',round((installed()?screenH:box.bottom)-nav.bottom)]]
+  const note=!installed()?'Open from the Home Screen to check the installed layout.':
+    h+1<screenH?(p.optimize?'If the gap persists, close and reopen from the Home Screen.':'Enable Optimize Home Screen layout to request full height.'):
+    'Space below the tabs is reserved for the home indicator.'
+  out.innerHTML=`<p class="lead">${verdict}</p><dl>${rows.map(([k,v])=>`<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl><p>${note}</p><p>Measurements in CSS pixels. Nothing is sent.</p>`
+}
 function display(){
-  const doc=document.documentElement,view=window.visualViewport
-  const standalone=navigator.standalone===true||matchMedia('(display-mode: standalone)').matches
-  doc.classList.toggle('installed',navigator.standalone===true)
-  doc.classList.toggle('optimized',p.optimize)
-  // Use measured viewport geometry instead of inheriting body height.
-  // Ignore keyboard/pinch transients. Never synthesize missing screen pixels.
-  if(!p.optimize)doc.style.removeProperty('--measured')
-  else if((!view||view.scale===1)&&!document.activeElement.matches('input:not([type=range])')){
-    const available=view?view.height+view.offsetTop:innerHeight
-    const height=standalone?Math.max(available,innerHeight):Math.min(available,innerHeight)
-    if(height>0)doc.style.setProperty('--measured',Math.round(height)+'px')
+  const doc=document.documentElement,view=window.visualViewport,home=installed()
+  doc.classList.toggle('installed',home)
+  doc.classList.toggle('optimized',home&&p.optimize)
+  // The document must be allowed to request its full vh even when the
+  // first visual and layout viewports both report a short launch. Cap only
+  // the interactive grid until WebKit exposes the remaining touch surface.
+  if(!home||!p.optimize)doc.style.removeProperty('--reachable')
+  else if((!view||view.scale===1)&&!document.activeElement.matches('input:not([type=range]):not([type=checkbox])')){
+    const available=view?Math.min(innerHeight,view.height+view.offsetTop):innerHeight
+    if(available>0)doc.style.setProperty('--reachable',Math.round(available)+'px')
   }
-  keyboard()
+  keyboard();geometry()
+}
+let settling=[]
+function settleDisplay(){
+  settling.forEach(clearTimeout);settling=[]
+  display()
+  if(installed()&&p.optimize&&!document.hidden)settling=[250,750,1500].map(ms=>setTimeout(display,ms))
 }
 window.visualViewport?.addEventListener('resize',display)
-window.addEventListener('pageshow',display)
+window.addEventListener('pageshow',settleDisplay)
 window.addEventListener('resize',display)
-document.addEventListener('visibilitychange',display)
+document.addEventListener('visibilitychange',settleDisplay)
 dialog.addEventListener('focusin',keyboard)
-dialog.addEventListener('focusout',()=>requestAnimationFrame(keyboard))
-display()
+dialog.addEventListener('focusout',()=>requestAnimationFrame(display))
+settleDisplay()
 document.documentElement.style.setProperty('--grain',grain())
 render()
 install((message,apply)=>{offStatus=message;update=apply;indicators()})
